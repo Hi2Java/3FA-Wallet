@@ -1,72 +1,42 @@
-# 3FA-Wallet
+# FortiWallet | 3FA-Wallet
 
-A web-based digital wallet prototype developed as my Final Year Project. The system uses three-factor authentication to provide an additional layer of security for wallet-related activities.
+FortiWallet is a web-based digital wallet prototype developed as a Final Year Project.
+It demonstrates password sign-in, a one-time code for login, and a separate
+six-digit PIN for transfers. Passwords and PINs are both knowledge factors.
+This demo does not establish three independent authentication factors.
 
-## Technologies Used
+## Features
 
-- JavaScript
-- Node.js
-- Express.js
-- MySQL
-- HTML
-- CSS
+- Register a wallet with a starting balance of RM 0.00.
+- View the balance, incoming transfers and interactive cash flow chart.
+- Save recipients with nicknames and transfer simulated funds.
+- Link a test card or enter a test card for a simulated top-up.
+- Filter transaction history and manage passwords and PINs.
 
-## Key Features
+## Technology
 
-- User registration with hashed passwords and transaction PINs
-- Login with email and password, followed by OTP verification
-- Dashboard with wallet balance display
-- Money transfers with transaction PIN confirmation
-- Transaction history
-- Change password and transaction PIN
-- Forgot password and PIN reset features
+HTML, CSS, JavaScript, SVG, Node.js, Express, express-session, bcrypt,
+MySQL and mysql2. The project includes Nodemailer, with email delivery
+disabled in this public demo.
 
-## Project Structure
+## Local setup
 
-- `server.js` – Express routes and wallet logic
-- `db.js` – MySQL database connection
-- `views/` – HTML pages
-- `public/` – CSS files and popup helper
-- `.env.example` – Sample environment configuration
-- `schema.sql` – Sample database schema
+1. Install Node.js with npm and MySQL. Run npm ci in the project folder.
+2. On a fresh local MySQL instance, run schema.sql to create fyp_database and its tables.
+3. Copy .env.example to .env. Set DB_USER and DB_PASSWORD for your local MySQL account.
+   Set SESSION_SECRET to a unique random value. Generate one with the command below.
+4. Run npm start and open http://127.0.0.1:3000 in your browser.
+5. Register two test accounts. Read login and top-up codes in the server terminal.
+   Add simulated funds to one wallet, then transfer to the other using the sender's PIN.
 
-## Screenshots
+Generate a session secret locally:
 
-Screenshots of the application's main pages will be provided in this repository.
+    node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 
-## How to Run Locally
+## Demo limitations
 
-1. Install dependencies using `npm install`.
-2. Create a MySQL database.
-3. Execute the SQL statements in `schema.sql`.
-4. Configure the required environment variables.
-5. Start the application using `npm start`.
-6. Open `http://localhost:3000` in your browser.
-
-## Default Database Name
-`fyp_database`
-
-## Project Notes and Limitations
-
-- This project is an academic prototype and is not publicly deployed.
-- OTP is currently implemented as a demo OTP printed in the server console.
-- Protected actions use session-based login and transaction PIN verification.
-- Transaction history depends on the transaction table in MySQL.
-- Wallet top-up and transfer functions are simulated within the application and are not connected to a real payment gateway.
-
-## Screenshots
-
-### Login Page
-![Login Page](screenshotslogin.png)
-
-### OTP Verification
-![OTP Verification](screenshotsotp-verification.png)
-
-### Dashboard
-![Dashboard](screenshotsdashboard.png)
-
-### Transfer Page
-![Transfer Page](screenshotstransfer.png)
-
-### Transaction History
-![Transaction History](screenshotstransaction-history.png)
+Use fictional test data only. Never enter real card numbers, personal passwords
+or banking credentials. No real bank or payment gateway is connected.
+Login, password reset and top-up codes appear in the server terminal.
+Anyone with terminal access can read them. Keep the demo local and never
+publish .env files, terminal logs or database exports.

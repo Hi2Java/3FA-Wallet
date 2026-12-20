@@ -5,7 +5,6 @@ function loadEnvironmentFile() {
   // Optional local config file. Use this for machine-specific settings such as
   // MySQL credentials, Gmail OTP credentials, and SESSION_SECRET.
   const envCandidates = [
-    path.join(__dirname, "3fa-ewallet.env"),
     path.join(__dirname, ".env"),
   ];
 
@@ -45,7 +44,7 @@ const express = require("express");
 const session = require("express-session");
 const bcrypt = require("bcrypt");
 const bodyParser = require("body-parser");
-const db = require("./db");
+if (!process.env.SESSION_SECRET) throw new Error("Set SESSION_SECRET in .env before starting."); const db = require("./db");
 let nodemailer = null;
 try {
   nodemailer = require("nodemailer");
@@ -60,13 +59,13 @@ const app = express();
 const dbPromise = db.promise();
 const transactionTableCache = { value: undefined };
 const linkedCardColumnsCache = { value: undefined };
-const balanceSeedMigrationMarker = path.join(__dirname, ".seed-balance-reset.done");
 let otpMailer = null;
 
 if (loadedEnvironmentFile) {
-  console.log("Loaded environment from " + path.basename(loadedEnvironmentFile));
+  console.log(
+    "Loaded environment from " + path.basename(loadedEnvironmentFile),
+  );
 }
-
 
 // ===========================
 // MIDDLEWARE
@@ -79,8 +78,7 @@ app.use(express.static("public"));
 // ===========================
 app.use(
   session({
-    // Change SESSION_SECRET in 3fa-ewallet.env or .env when running on another machine.
-    secret: process.env.SESSION_SECRET || "3fa-secret-key",
+    secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -277,7 +275,9 @@ function escapeIdentifier(identifier) {
 // HELPER: GET USER BY EMAIL
 // ===========================
 async function getUserByEmail(email) {
-  const [rows] = await dbPromise.query("SELECT * FROM user WHERE email = ?", [email]);
+  const [rows] = await dbPromise.query("SELECT * FROM user WHERE email = ?", [
+    email,
+  ]);
   return rows[0] || null;
 }
 
@@ -304,9 +304,14 @@ async function ensureFavouriteRecipientsTable() {
   ];
 
   for (const [columnName, definition] of requiredColumns) {
-    const [columns] = await dbPromise.query("SHOW COLUMNS FROM favourite_recipients LIKE ?", [columnName]);
+    const [columns] = await dbPromise.query(
+      "SHOW COLUMNS FROM favourite_recipients LIKE ?",
+      [columnName],
+    );
     if (columns.length === 0) {
-      await dbPromise.query(`ALTER TABLE favourite_recipients ADD COLUMN ${escapeIdentifier(columnName)} ${definition}`);
+      await dbPromise.query(
+        `ALTER TABLE favourite_recipients ADD COLUMN ${escapeIdentifier(columnName)} ${definition}`,
+      );
     }
   }
 }
@@ -320,24 +325,40 @@ async function ensureLinkedCardColumns() {
   }
 
   try {
-    const [bankColumn] = await dbPromise.query("SHOW COLUMNS FROM user LIKE 'linked_card_bank'");
-    const [numberColumn] = await dbPromise.query("SHOW COLUMNS FROM user LIKE 'linked_card_number'");
-    const [validThruColumn] = await dbPromise.query("SHOW COLUMNS FROM user LIKE 'linked_card_valid_thru'");
+    const [bankColumn] = await dbPromise.query(
+      "SHOW COLUMNS FROM user LIKE 'linked_card_bank'",
+    );
+    const [numberColumn] = await dbPromise.query(
+      "SHOW COLUMNS FROM user LIKE 'linked_card_number'",
+    );
+    const [validThruColumn] = await dbPromise.query(
+      "SHOW COLUMNS FROM user LIKE 'linked_card_valid_thru'",
+    );
 
     if (bankColumn.length === 0) {
-      await dbPromise.query("ALTER TABLE user ADD COLUMN linked_card_bank VARCHAR(50) NULL");
+      await dbPromise.query(
+        "ALTER TABLE user ADD COLUMN linked_card_bank VARCHAR(50) NULL",
+      );
     }
 
     if (numberColumn.length === 0) {
-      await dbPromise.query("ALTER TABLE user ADD COLUMN linked_card_number VARCHAR(16) NULL");
+      await dbPromise.query(
+        "ALTER TABLE user ADD COLUMN linked_card_number VARCHAR(16) NULL",
+      );
     } else if (!String(numberColumn[0].Type || "").includes("varchar(16)")) {
-      await dbPromise.query("ALTER TABLE user MODIFY COLUMN linked_card_number VARCHAR(16) NULL");
+      await dbPromise.query(
+        "ALTER TABLE user MODIFY COLUMN linked_card_number VARCHAR(16) NULL",
+      );
     }
 
     if (validThruColumn.length === 0) {
-      await dbPromise.query("ALTER TABLE user ADD COLUMN linked_card_valid_thru VARCHAR(5) NULL");
+      await dbPromise.query(
+        "ALTER TABLE user ADD COLUMN linked_card_valid_thru VARCHAR(5) NULL",
+      );
     } else if (!String(validThruColumn[0].Type || "").includes("varchar(5)")) {
-      await dbPromise.query("ALTER TABLE user MODIFY COLUMN linked_card_valid_thru VARCHAR(5) NULL");
+      await dbPromise.query(
+        "ALTER TABLE user MODIFY COLUMN linked_card_valid_thru VARCHAR(5) NULL",
+      );
     }
 
     linkedCardColumnsCache.value = true;
@@ -377,8 +398,12 @@ function isLikelyRealCardNumber(cardNumber) {
     fourBlocks.every((block) => /^(\d)\1{3}$/.test(block))
   ) {
     const digits = fourBlocks.map((block) => Number(block[0]));
-    const isAscending = digits.every((digit, index) => index === 0 || digit === digits[index - 1] + 1);
-    const isDescending = digits.every((digit, index) => index === 0 || digit === digits[index - 1] - 1);
+    const isAscending = digits.every(
+      (digit, index) => index === 0 || digit === digits[index - 1] + 1,
+    );
+    const isDescending = digits.every(
+      (digit, index) => index === 0 || digit === digits[index - 1] - 1,
+    );
     if (isAscending || isDescending) {
       return false;
     }
@@ -448,22 +473,6 @@ async function saveLinkedCard(email, bankName, cardNumber, validThru) {
   );
 }
 
-async function normalizeSeedBalancesOnce() {
-  if (fs.existsSync(balanceSeedMigrationMarker)) {
-    return;
-  }
-
-  try {
-    await dbPromise.query("UPDATE user SET balance = GREATEST(balance - 1000, 0)");
-    fs.writeFileSync(balanceSeedMigrationMarker, new Date().toISOString(), "utf8");
-  } catch (error) {
-    console.error("Seed balance normalization error:", error.message);
-  }
-}
-
-// ===========================
-// HELPER: FIND TRANSACTION TABLE
-// ===========================
 async function resolveTransactionTable() {
   if (transactionTableCache.value !== undefined) {
     return transactionTableCache.value;
@@ -477,20 +486,36 @@ async function resolveTransactionTable() {
 
     for (const tableName of tableNames) {
       try {
-        const [columns] = await dbPromise.query(`DESCRIBE ${escapeIdentifier(tableName)}`);
-        const columnNames = columns.map((column) => String(column.Field).toLowerCase());
+        const [columns] = await dbPromise.query(
+          `DESCRIBE ${escapeIdentifier(tableName)}`,
+        );
+        const columnNames = columns.map((column) =>
+          String(column.Field).toLowerCase(),
+        );
 
         const sender = columnNames.find((name) =>
           ["sender", "sender_email", "from_email", "from_user"].includes(name),
         );
         const receiver = columnNames.find((name) =>
-          ["receiver", "receiver_email", "recipient", "to_email", "to_user"].includes(name),
+          [
+            "receiver",
+            "receiver_email",
+            "recipient",
+            "to_email",
+            "to_user",
+          ].includes(name),
         );
         const amount = columnNames.find((name) =>
           ["amount", "transfer_amount", "value"].includes(name),
         );
         const timestamp = columnNames.find((name) =>
-          ["timestamp", "created_at", "transaction_time", "createdon", "date"].includes(name),
+          [
+            "timestamp",
+            "created_at",
+            "transaction_time",
+            "createdon",
+            "date",
+          ].includes(name),
         );
 
         if (sender && receiver && amount && timestamp) {
@@ -504,7 +529,10 @@ async function resolveTransactionTable() {
           return transactionTableCache.value;
         }
       } catch (error) {
-        console.error(`Failed to inspect transaction table ${tableName}:`, error.message);
+        console.error(
+          `Failed to inspect transaction table ${tableName}:`,
+          error.message,
+        );
       }
     }
   } catch (error) {
@@ -542,7 +570,12 @@ async function fetchTransactions(email) {
 // ===========================
 // HELPER: INSERT TRANSACTION RECORD
 // ===========================
-async function insertTransactionRecord(connection, senderEmail, receiverEmail, amount) {
+async function insertTransactionRecord(
+  connection,
+  senderEmail,
+  receiverEmail,
+  amount,
+) {
   const config = await resolveTransactionTable();
   if (!config) {
     return;
@@ -609,7 +642,9 @@ app.get("/forgot-pin.html", (req, res) => {
 // REGISTER
 // ===========================
 function isValidEmailFormat(email) {
-  const normalized = String(email || "").trim().toLowerCase();
+  const normalized = String(email || "")
+    .trim()
+    .toLowerCase();
   if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(normalized)) return false;
 
   const domain = normalized.split("@")[1];
@@ -637,11 +672,16 @@ function isValidEmailFormat(email) {
 }
 
 app.post("/register", async (req, res) => {
-  const email = String(req.body.email || "").trim().toLowerCase();
+  const email = String(req.body.email || "")
+    .trim()
+    .toLowerCase();
   const { password, pin } = req.body;
 
   if (!isValidEmailFormat(email)) {
-    return res.json({ success: false, message: "Enter a valid email address, for example name@gmail.com." });
+    return res.json({
+      success: false,
+      message: "Enter a valid email address, for example name@gmail.com.",
+    });
   }
 
   if (!/^\d{6}$/.test(pin)) {
@@ -655,7 +695,10 @@ app.post("/register", async (req, res) => {
   try {
     const existingUser = await getUserByEmail(email);
     if (existingUser) {
-      return res.json({ success: false, message: "This email is already registered." });
+      return res.json({
+        success: false,
+        message: "This email is already registered.",
+      });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -686,17 +729,25 @@ app.post("/login", async (req, res) => {
   try {
     const user = await getUserByEmail(email);
     if (!user) {
-      return res.json({ success: false, message: "This email has not been registered." });
+      return res.json({
+        success: false,
+        message: "This email has not been registered.",
+      });
     }
 
-    const match = await bcrypt.compare(String(password || "").trim(), user.password);
+    const match = await bcrypt.compare(
+      String(password || "").trim(),
+      user.password,
+    );
     if (!match) {
       return res.json({ success: false, message: "Invalid password." });
     }
 
     const otpResult = generateOTP(req, email);
     const otp = otpResult.otp;
-    let message = otpResult.reused ? "OTP already sent. Check your Gmail inbox." : "OTP sent";
+    let message = otpResult.reused
+      ? "OTP already sent. Check your Gmail inbox."
+      : "OTP sent";
 
     if (!otpResult.reused) {
       try {
@@ -712,7 +763,8 @@ app.post("/login", async (req, res) => {
       } catch (mailError) {
         req.session.otpDeliveryFailed = true;
         console.error("OTP email error:", mailError.message);
-        message = "OTP generated. Email delivery failed, so use the demo OTP for now.";
+        message =
+          "OTP generated. Email delivery failed, so use the demo OTP for now.";
       }
     }
 
@@ -880,21 +932,33 @@ app.get("/favourite-recipients", isAuth, async (req, res) => {
     res.json(rows);
   } catch (error) {
     console.error("Favourite recipients load error:", error.message);
-    res.status(500).json({ success: false, message: "Unable to load favourite recipients" });
+    res
+      .status(500)
+      .json({ success: false, message: "Unable to load favourite recipients" });
   }
 });
 
 app.post("/favourite-recipients", isAuth, async (req, res) => {
   const ownerEmail = req.session.user;
-  const recipientEmail = String(req.body.recipientEmail || "").trim().toLowerCase();
-  const nickname = String(req.body.nickname || "").trim().slice(0, 50);
+  const recipientEmail = String(req.body.recipientEmail || "")
+    .trim()
+    .toLowerCase();
+  const nickname = String(req.body.nickname || "")
+    .trim()
+    .slice(0, 50);
 
   if (!isValidEmailFormat(recipientEmail)) {
-    return res.json({ success: false, message: "Enter a valid recipient email address." });
+    return res.json({
+      success: false,
+      message: "Enter a valid recipient email address.",
+    });
   }
 
   if (recipientEmail === ownerEmail) {
-    return res.json({ success: false, message: "You cannot save your own email here" });
+    return res.json({
+      success: false,
+      message: "You cannot save your own email here",
+    });
   }
 
   try {
@@ -924,13 +988,19 @@ app.post("/favourite-recipients", isAuth, async (req, res) => {
     res.json({ success: true, message: "Favourite account saved" });
   } catch (error) {
     console.error("Favourite recipients save error:", error.message);
-    res.status(500).json({ success: false, message: "Unable to save favourite recipient" });
+    res
+      .status(500)
+      .json({ success: false, message: "Unable to save favourite recipient" });
   }
 });
 
 app.put("/favourite-recipients", isAuth, async (req, res) => {
-  const recipientEmail = String(req.body.recipientEmail || "").trim().toLowerCase();
-  const nickname = String(req.body.nickname || "").trim().slice(0, 50);
+  const recipientEmail = String(req.body.recipientEmail || "")
+    .trim()
+    .toLowerCase();
+  const nickname = String(req.body.nickname || "")
+    .trim()
+    .slice(0, 50);
 
   try {
     await ensureFavouriteRecipientsTable();
@@ -940,18 +1010,25 @@ app.put("/favourite-recipients", isAuth, async (req, res) => {
     );
 
     if (result.affectedRows === 0) {
-      return res.json({ success: false, message: "Favourite recipient not found" });
+      return res.json({
+        success: false,
+        message: "Favourite recipient not found",
+      });
     }
 
     res.json({ success: true, message: "Nickname updated" });
   } catch (error) {
     console.error("Favourite recipients update error:", error.message);
-    res.status(500).json({ success: false, message: "Unable to update nickname" });
+    res
+      .status(500)
+      .json({ success: false, message: "Unable to update nickname" });
   }
 });
 
 app.delete("/favourite-recipients", isAuth, async (req, res) => {
-  const recipientEmail = String(req.body.recipientEmail || "").trim().toLowerCase();
+  const recipientEmail = String(req.body.recipientEmail || "")
+    .trim()
+    .toLowerCase();
 
   try {
     await ensureFavouriteRecipientsTable();
@@ -961,13 +1038,21 @@ app.delete("/favourite-recipients", isAuth, async (req, res) => {
     );
 
     if (result.affectedRows === 0) {
-      return res.json({ success: false, message: "Favourite recipient not found" });
+      return res.json({
+        success: false,
+        message: "Favourite recipient not found",
+      });
     }
 
     res.json({ success: true, message: "Favourite recipient deleted" });
   } catch (error) {
     console.error("Favourite recipients delete error:", error.message);
-    res.status(500).json({ success: false, message: "Unable to delete favourite recipient" });
+    res
+      .status(500)
+      .json({
+        success: false,
+        message: "Unable to delete favourite recipient",
+      });
   }
 });
 
@@ -1055,7 +1140,10 @@ app.post("/change-pin", isAuth, async (req, res) => {
 
   try {
     const hashedPin = await bcrypt.hash(newPin, 10);
-    await dbPromise.query("UPDATE user SET pin = ? WHERE email = ?", [hashedPin, req.session.user]);
+    await dbPromise.query("UPDATE user SET pin = ? WHERE email = ?", [
+      hashedPin,
+      req.session.user,
+    ]);
     res.json({ success: true, message: "PIN updated" });
   } catch (error) {
     console.error("Change PIN error:", error.message);
@@ -1075,15 +1163,24 @@ app.post("/linked-card", isAuth, async (req, res) => {
   }
 
   if (!/^\d{16}$/.test(normalizedCard)) {
-    return res.json({ success: false, message: "Card number must be 16 digits" });
+    return res.json({
+      success: false,
+      message: "Card number must be 16 digits",
+    });
   }
 
   if (!isLikelyRealCardNumber(normalizedCard)) {
-    return res.json({ success: false, message: "Please enter a valid bank card number" });
+    return res.json({
+      success: false,
+      message: "Please enter a valid bank card number",
+    });
   }
 
   if (!isValidFutureCardDate(validThru)) {
-    return res.json({ success: false, message: "Please enter a valid future card date" });
+    return res.json({
+      success: false,
+      message: "Please enter a valid future card date",
+    });
   }
 
   try {
@@ -1144,7 +1241,9 @@ app.post("/forgot-password", async (req, res) => {
 // ===========================
 app.post("/reset-password", async (req, res) => {
   const { newPassword, confirmPassword, otp } = req.body;
-  const targetEmail = req.session.authenticated ? req.session.user : req.session.resetEmail;
+  const targetEmail = req.session.authenticated
+    ? req.session.user
+    : req.session.resetEmail;
 
   if (!targetEmail) {
     return res.json({ success: false, message: "Reset session expired" });
@@ -1160,7 +1259,10 @@ app.post("/reset-password", async (req, res) => {
 
   if (!req.session.authenticated) {
     if (!req.session.resetPasswordOtp) {
-      return res.json({ success: false, message: "Reset OTP expired. Start again." });
+      return res.json({
+        success: false,
+        message: "Reset OTP expired. Start again.",
+      });
     }
 
     if (Date.now() > Number(req.session.resetPasswordOtpExpiry || 0)) {
@@ -1171,10 +1273,14 @@ app.post("/reset-password", async (req, res) => {
       return res.json({ success: false, message: "Invalid OTP" });
     }
 
-    req.session.resetPasswordOtpAttempts = Number(req.session.resetPasswordOtpAttempts || 0) + 1;
+    req.session.resetPasswordOtpAttempts =
+      Number(req.session.resetPasswordOtpAttempts || 0) + 1;
     if (req.session.resetPasswordOtpAttempts > 3) {
       req.session.resetPasswordOtp = null;
-      return res.json({ success: false, message: "Too many OTP attempts. Start again." });
+      return res.json({
+        success: false,
+        message: "Too many OTP attempts. Start again.",
+      });
     }
 
     if (String(otp) !== String(req.session.resetPasswordOtp)) {
@@ -1184,7 +1290,10 @@ app.post("/reset-password", async (req, res) => {
 
   try {
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    await dbPromise.query("UPDATE user SET password = ? WHERE email = ?", [hashedPassword, targetEmail]);
+    await dbPromise.query("UPDATE user SET password = ? WHERE email = ?", [
+      hashedPassword,
+      targetEmail,
+    ]);
 
     if (!req.session.authenticated) {
       req.session.resetEmail = null;
@@ -1225,7 +1334,10 @@ app.post("/reset-pin", async (req, res) => {
     }
 
     const hashedPin = await bcrypt.hash(newPin, 10);
-    await dbPromise.query("UPDATE user SET pin = ? WHERE email = ?", [hashedPin, email]);
+    await dbPromise.query("UPDATE user SET pin = ? WHERE email = ?", [
+      hashedPin,
+      email,
+    ]);
 
     res.json({
       success: true,
@@ -1301,15 +1413,24 @@ app.post("/prepare-topup", isAuth, async (req, res) => {
       const normalizedCard = normalizeCardNumber(cardNumber);
 
       if (!getMockBanks().includes(bankName)) {
-        return res.json({ success: false, message: "Please select a valid bank" });
+        return res.json({
+          success: false,
+          message: "Please select a valid bank",
+        });
       }
 
       if (!/^\d{16}$/.test(normalizedCard)) {
-        return res.json({ success: false, message: "Card number must be 16 digits" });
+        return res.json({
+          success: false,
+          message: "Card number must be 16 digits",
+        });
       }
 
       if (!isLikelyRealCardNumber(normalizedCard)) {
-        return res.json({ success: false, message: "Please enter a valid bank card number" });
+        return res.json({
+          success: false,
+          message: "Please enter a valid bank card number",
+        });
       }
 
       topupSource = {
@@ -1343,7 +1464,9 @@ app.post("/prepare-topup", isAuth, async (req, res) => {
     res.json({
       success: true,
       topupSource,
-      message: mailResult.sent ? "Top up OTP sent to your Gmail" : "Top up OTP generated. Email delivery unavailable.",
+      message: mailResult.sent
+        ? "Top up OTP sent to your Gmail"
+        : "Top up OTP generated. Email delivery unavailable.",
     });
   } catch (error) {
     console.error("Prepare top up error:", error.message);
@@ -1357,7 +1480,10 @@ app.post("/resend-topup-otp", isAuth, async (req, res) => {
   }
 
   if (Date.now() < (req.session.topupData.otpResendCooldown || 0)) {
-    return res.json({ success: false, message: "Please wait before requesting another OTP" });
+    return res.json({
+      success: false,
+      message: "Please wait before requesting another OTP",
+    });
   }
 
   const nextOtp = Math.floor(100000 + Math.random() * 900000);
@@ -1376,14 +1502,20 @@ app.post("/resend-topup-otp", isAuth, async (req, res) => {
     );
     if (!mailResult.sent) {
       console.log("Top up OTP (demo fallback):", nextOtp);
-      return res.json({ success: true, message: "Top up OTP regenerated. Gmail delivery unavailable." });
+      return res.json({
+        success: true,
+        message: "Top up OTP regenerated. Gmail delivery unavailable.",
+      });
     }
 
     res.json({ success: true, message: "Top up OTP resent" });
   } catch (error) {
     console.error("Resend top up OTP error:", error.message);
     console.log("Top up OTP (demo fallback):", nextOtp);
-    res.json({ success: false, message: "Unable to resend top up OTP right now" });
+    res.json({
+      success: false,
+      message: "Unable to resend top up OTP right now",
+    });
   }
 });
 
@@ -1405,10 +1537,14 @@ app.post("/confirm-topup", isAuth, async (req, res) => {
     return res.json({ success: false, message: "Invalid OTP" });
   }
 
-  req.session.topupData.otpAttempts = Number(req.session.topupData.otpAttempts || 0) + 1;
+  req.session.topupData.otpAttempts =
+    Number(req.session.topupData.otpAttempts || 0) + 1;
   if (req.session.topupData.otpAttempts > 3) {
     req.session.topupData = null;
-    return res.json({ success: false, message: "Too many attempts. Start the top up again." });
+    return res.json({
+      success: false,
+      message: "Too many attempts. Start the top up again.",
+    });
   }
 
   if (String(otp) !== String(req.session.topupData.otp)) {
@@ -1422,11 +1558,16 @@ app.post("/confirm-topup", isAuth, async (req, res) => {
   try {
     await dbPromise.beginTransaction();
     try {
-      await dbPromise.query("UPDATE user SET balance = balance + ? WHERE email = ?", [
-        amount,
+      await dbPromise.query(
+        "UPDATE user SET balance = balance + ? WHERE email = ?",
+        [amount, receiverEmail],
+      );
+      await insertTransactionRecord(
+        dbPromise,
+        bankSource,
         receiverEmail,
-      ]);
-      await insertTransactionRecord(dbPromise, bankSource, receiverEmail, amount);
+        amount,
+      );
       await dbPromise.commit();
     } catch (error) {
       await dbPromise.rollback();
@@ -1475,7 +1616,11 @@ app.post("/confirm-transfer", isAuth, async (req, res) => {
       req.session.pinAttempts += 1;
 
       if (req.session.pinAttempts >= 3) {
-        return res.json({ success: false, forgot: true, message: "Too many attempts" });
+        return res.json({
+          success: false,
+          forgot: true,
+          message: "Too many attempts",
+        });
       }
 
       return res.json({ success: false, message: "Incorrect PIN" });
@@ -1485,9 +1630,20 @@ app.post("/confirm-transfer", isAuth, async (req, res) => {
 
     await dbPromise.beginTransaction();
     try {
-      await dbPromise.query("UPDATE user SET balance = balance - ? WHERE email = ?", [amount, senderEmail]);
-      await dbPromise.query("UPDATE user SET balance = balance + ? WHERE email = ?", [amount, receiverEmail]);
-      await insertTransactionRecord(dbPromise, senderEmail, receiverEmail, amount);
+      await dbPromise.query(
+        "UPDATE user SET balance = balance - ? WHERE email = ?",
+        [amount, senderEmail],
+      );
+      await dbPromise.query(
+        "UPDATE user SET balance = balance + ? WHERE email = ?",
+        [amount, receiverEmail],
+      );
+      await insertTransactionRecord(
+        dbPromise,
+        senderEmail,
+        receiverEmail,
+        amount,
+      );
       await dbPromise.commit();
     } catch (error) {
       await dbPromise.rollback();
@@ -1520,11 +1676,4 @@ app.get("/logout", (req, res) => {
 // ===========================
 // START SERVER
 // ===========================
-normalizeSeedBalancesOnce().finally(() => {
-  app.listen(3000, () => {
-    console.log("Server running at http://localhost:3000");
-  });
-});
-
-
-
+app.listen(3000, "127.0.0.1", () => console.log("http://127.0.0.1:3000"));
