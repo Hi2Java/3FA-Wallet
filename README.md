@@ -40,3 +40,20 @@ or banking credentials. No real bank or payment gateway is connected.
 Login, password reset and top-up codes appear in the server terminal.
 Anyone with terminal access can read them. Keep the demo local and never
 publish .env files, terminal logs or database exports.
+
+## Screenshots
+
+### Login Page
+![Login Page](photos/login.png)
+
+### OTP Verification
+![OTP Verification](photos/otp-verification.png)
+
+### Dashboard
+![Dashboard](photos/dashboard.png)
+
+### Transfer Page
+![Transfer Page](photos/transfer.png)
+
+### Transaction History
+![Transaction History](photos/transaction-history.png)
